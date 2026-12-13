@@ -37,6 +37,8 @@ static CGEventRef filter(CGEventTapProxy proxy, CGEventType type, CGEventRef eve
         .down = true,
         .autorepeat = CGEventGetIntegerValueField(event, kCGKeyboardEventAutorepeat) != 0,
     };
+    // The app-local monitor and the PID-scoped tap already constrain the recipient.
+    if (e.target == 0) e.target = s->pid;
     uint64_t now = uptime();
     if (s->test) {
         s->downs++;
@@ -64,39 +66,8 @@ static void report(NSString *title, NSString *details) {
     [box runModal];
 }
 
-static BOOL authorization(void) {
-    if (AXIsProcessTrusted()) return YES;
-    NSAlert *request = panel(L("辅助功能权限","Accessibility access"),
-        L("仅在同意授权时继续。此权限允许控制其他应用。请在系统设置中为 Keyboard Guard 开启辅助功能。可随时撤销。",
-          "This permission can control other apps. If you agree, enable Keyboard Guard under Accessibility in System Settings. You can revoke this later."));
-    [request addButtonWithTitle:L("取消","Cancel")];
-    [request addButtonWithTitle:L("请求授权","Request Access")];
-    if ([request runModal] != NSAlertSecondButtonReturn) return NO;
-    NSDictionary *opts = @{(__bridge NSString *)kAXTrustedCheckOptionPrompt:@YES};
-    if (AXIsProcessTrustedWithOptions((__bridge CFDictionaryRef)opts)) return YES;
-    NSAlert *retry = panel(L("等待手动授权","Waiting for permission"),
-        L("完成授权后，请点“重新检查”。如果权限尚未生效，请退出后重新打开。",
-          "Select Check Again after allowing access. Reopen the app if required."));
-    [retry addButtonWithTitle:L("重新检查","Check Again")];
-    [retry addButtonWithTitle:L("退出","Quit")];
-    return [retry runModal] == NSAlertFirstButtonReturn && AXIsProcessTrusted();
-}
-
 static int selfTest(void) {
-    if (!authorization()) return 2;
     Session session = {.pid = getpid(), .test = YES};
-    CGEventMask mask = CGEventMaskBit(kCGEventKeyDown) | CGEventMaskBit(kCGEventKeyUp)
-                     | CGEventMaskBit(kCGEventFlagsChanged);
-    CFMachPortRef tap = CGEventTapCreateForPid(session.pid,kCGTailAppendEventTap,
-        kCGEventTapOptionDefault,mask,filter,&session);
-    CFRunLoopSourceRef source = tap ? CFMachPortCreateRunLoopSource(NULL,tap,0) : NULL;
-    if (!source) {
-        if (tap) CFRelease(tap);
-        report(L("自检无法启动","Self-test unavailable"),
-               L("请检查辅助功能权限。","Check Accessibility permissions."));
-        return 2;
-    }
-    CFRunLoopAddSource(CFRunLoopGetCurrent(),source,(__bridge CFStringRef)NSModalPanelRunLoopMode);
     NSAlert *box = panel(L("键盘去重自检","Keyboard filter self-test"),
         L("只在下方输入框轻按一次 7，再按一次退格，最后点“结束测试”。原始按键正常传递，模拟副本只在内存中比较。",
           "Tap 7 once, then Backspace once. Select Finish. Original events pass through. Copies are compared only in memory."));
@@ -112,6 +83,13 @@ static int selfTest(void) {
     box.accessoryView = content;
     box.window.initialFirstResponder = field;
     Session *live = &session;
+    // Self-test never requests cross-process access. The event stays inside this app.
+    NSEventMask types = NSEventMaskKeyDown | NSEventMaskKeyUp | NSEventMaskFlagsChanged;
+    id monitor = [NSEvent addLocalMonitorForEventsMatchingMask:types handler:^NSEvent *(NSEvent *event) {
+        CGEventRef native = event.CGEvent;
+        if (event.window != box.window || !native) return event;
+        return filter(NULL, CGEventGetType(native), native, live) ? event : nil;
+    }];
     uint64_t started = uptime();
     NSTimer *timer = [NSTimer timerWithTimeInterval:0.2 repeats:YES block:^(NSTimer *timer) {
         (void)timer;
@@ -126,8 +104,7 @@ static int selfTest(void) {
     [[NSRunLoop mainRunLoop] addTimer:timer forMode:NSModalPanelRunLoopMode];
     [box runModal];
     [timer invalidate];
-    CFRunLoopSourceInvalidate(source); CFRelease(source);
-    CFMachPortInvalidate(tap); CFRelease(tap);
+    [NSEvent removeMonitor:monitor];
     printf("self-test: downs=%lu physical=%lu simulated=%lu observed=%lu disabled=%d\n",
            session.downs,session.physical,session.simulated,session.copies,session.disabled);
     fflush(stdout);
@@ -136,8 +113,8 @@ static int selfTest(void) {
 
 static NSRunningApplication *choose(void) {
     NSAlert *box = panel(L("选择要保护的应用","Select an application"),
-        L("实验功能，仅持续 30 分钟。检测到同一应用有多条控制记录时，比对相邻按键事件的时间戳与键码，尝试过滤完全相同的副本。不会重启控制服务。请勿在敏感输入场景使用。",
-          "Experimental, 30 minutes. With multiple control registrations, compare adjacent event timestamps and key codes to filter exact copies. The control service stays running. Avoid sensitive input."));
+        L("实验功能，仅持续 30 分钟。检测到多条控制记录时，尝试在所选应用中按时间戳和键码过滤副本。可能需要单独授权，请勿授予全机控制。自检无需授权。",
+          "Experimental, 30 minutes. Multiple registrations may trigger event matching for the selected app. Grant access only to that app. Self-Test requires no permissions."));
     NSPopUpButton *menu = [[NSPopUpButton alloc] initWithFrame:NSMakeRect(0,0,320,30) pullsDown:NO];
     [menu addItemWithTitle:L("请选择应用…","Choose an app…")];
     for (NSRunningApplication *app in NSWorkspace.sharedWorkspace.runningApplications) {
@@ -156,9 +133,22 @@ static NSRunningApplication *choose(void) {
     return menu.selectedItem.representedObject;
 }
 
+// macOS can silently remove key-down/up from the requested mask.
+// A non-null port alone must not be reported as an active keyboard filter.
+static BOOL hasKeyboardFilter(pid_t target) {
+    CGEventTapInformation list[1024];
+    uint32_t count = 0;
+    if (CGGetEventTapList(1024,list,&count) != kCGErrorSuccess || count >= 1024) return NO;
+    for (uint32_t i = 0; i < count; ++i) {
+        if (list[i].tappingProcess == getpid() && list[i].processBeingTapped == target &&
+            keyboardTap(list[i])) return YES;
+    }
+    return NO;
+}
+
 static int runGuard(NSRunningApplication *app) {
     if (!app || app.terminated) return 0;
-    if (!authorization()) return 2;
+
     pid_t pid = app.processIdentifier;
     __block Session session = {.pid = pid};
     __block CFMachPortRef port = NULL;
@@ -183,7 +173,7 @@ static int runGuard(NSRunningApplication *app) {
         (void)timer;
         uint64_t elapsed = (uptime()-start)/1000000000ULL;
         if (app.terminated || elapsed >= 1800) { [NSApp abortModal]; return; }
-        if (session.disabled || (port && !CGEventTapIsEnabled(port))) {
+        if (session.disabled || (port && (!CGEventTapIsEnabled(port) || !hasKeyboardFilter(pid)))) {
             failure = L("系统已停用过滤。","The system disabled the filter.");
             [NSApp abortModal]; return;
         }
@@ -202,8 +192,8 @@ static int runGuard(NSRunningApplication *app) {
             port = CGEventTapCreateForPid(pid, kCGTailAppendEventTap, kCGEventTapOptionDefault,
                                           mask, filter, &session);
             if (port) source = CFMachPortCreateRunLoopSource(NULL, port, 0);
-            if (!source) {
-                failure = L("无法创建应用级过滤器。","Unable to attach the per-app filter.");
+            if (!source || !hasKeyboardFilter(pid)) {
+                failure = L("系统未允许应用级过滤。","Unable to attach the per-app filter.");
                 [NSApp abortModal]; return;
             }
             CFRunLoopAddSource(CFRunLoopGetCurrent(), source, (__bridge CFStringRef)NSModalPanelRunLoopMode);
@@ -219,7 +209,8 @@ static int runGuard(NSRunningApplication *app) {
     [box runModal];
     [timer invalidate];
     detach();
-    if (failure) report(failure,L("桌面控制服务未重置。","The control service was left running."));
+    if (failure) report(failure,L("已停止试验，控制服务保持运行。macOS 27.3 可在“隐私与安全性”中检查“覆盖系统与 App 防护”。仅选择目标应用。若不可用，请勿扩大权限。",
+        "Stopped without resetting the control service. On macOS 27.3, check System & App Protection Override under Privacy & Security. Select the target app only. If unavailable, do not expand access."));
     return failure ? 2 : 0;
 }
 

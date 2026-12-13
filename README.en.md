@@ -36,7 +36,7 @@ Keyboard Guard is an optional, separate application for use during an active con
 open "build/Keyboard Guard.app"
 ```
 
-Select **Self-Test** to evaluate the filter in its own input field. Accessibility permission allows control of other applications. Review the [source](src/Guard.m) before authorizing it. Access can be revoked in System Settings under Privacy & Security → Accessibility.
+Select **Self-Test** to evaluate the filter in its own input field. This requires no additional permission. Filtering another application is subject to macOS access controls. On macOS 27.3, review **Privacy & Security → System & App Protection Override**. Allow only the selected application if available. Do not grant full device control for this experiment. See [Apple’s guidance](https://support.apple.com/en-us/149699) and the [implementation](src/Guard.m).
 
 Select a target application and choose **Start**. The filter attaches only after three consecutive observations of multiple registrations from one matching helper for that process. It compares adjacent physical key-down events in memory and suppresses only copies with identical system timestamps, key codes, flags and keyboard types received within 20 ms. It does not convert key codes to text or persist input. Avoid sensitive fields. Choose **Stop and Quit** to exit. Each run is limited to 30 minutes.
 
@@ -75,3 +75,7 @@ The observations are consistent with a control session or helper state issue. A 
 The read-only diagnostic command queries registration metadata and process information. It does not install a keyboard listener, read keystrokes, change keyboard settings or send data over the network. Application names appear in local output. Review screenshots before sharing them.
 
 Independent project. No affiliation with OpenAI or Apple.
+
+### Experimental validation status
+
+In the local self-test, two physical key-down events produced two in-memory comparison matches and zero observed duplicates. The original Feishu issue was absent during this test. A separate unprivileged probe could not attach a keyboard filter to a windowless child process. Per-application access and end-to-end recovery during a live incident remain unverified.
