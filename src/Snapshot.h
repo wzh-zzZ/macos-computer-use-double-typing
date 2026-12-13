@@ -11,14 +11,19 @@ static BOOL isHelper(pid_t pid) {
     return [expected isEqualToString:[NSString stringWithUTF8String:path]];
 }
 
-static Snapshot snapshot(void) {
+static Snapshot snapshotWithOwn(NSMutableSet<NSNumber *> *own) {
     CGEventTapInformation taps[1024];
     uint32_t n = 0;
     if (CGGetEventTapList(1024, taps, &n) != kCGErrorSuccess || n >= 1024) return nil;
     NSMutableDictionary *map = [NSMutableDictionary dictionary];
     for (uint32_t i = 0; i < n; ++i) {
         CGEventTapInformation tap = taps[i];
-        if (!keyboardTap(tap) || !isHelper(tap.tappingProcess)) continue;
+        if (!keyboardTap(tap)) continue;
+        if (tap.tappingProcess == getpid()) {
+            [own addObject:@(tap.processBeingTapped)];
+            continue;
+        }
+        if (!isHelper(tap.tappingProcess)) continue;
         NSRunningApplication *target =
             [NSRunningApplication runningApplicationWithProcessIdentifier:tap.processBeingTapped];
         if (!target || [target.bundleIdentifier hasPrefix:@"com.apple.ViewBridge"] ||
@@ -32,3 +37,5 @@ static Snapshot snapshot(void) {
     }
     return map;
 }
+
+static inline Snapshot snapshot(void) { return snapshotWithOwn(nil); }

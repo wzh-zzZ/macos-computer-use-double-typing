@@ -8,18 +8,17 @@ case "$mode" in
   *) echo 'Usage: ./keyboard [check|reset|build|guard|test]' >&2; exit 64 ;;
 esac
 if (( EUID == 0 )); then echo 'Please run without sudo.' >&2; exit 2; fi
+if [[ "$mode" == guard ]]; then exec ./tools/package; fi
 work=$(/usr/bin/mktemp -d "${TMPDIR:-/tmp}/keyboard-recovery.XXXXXXXX")
 trap '/bin/rm -f "$work/program"; /bin/rmdir "$work"' EXIT
 src=src/main.m
-if [[ "$mode" == guard ]]; then src=src/Guard.m; fi
 if [[ "$mode" == test ]]; then src=tests/policy.m; fi
 /usr/bin/xcrun clang -Wall -Wextra -Werror -fobjc-arc -framework Cocoa "$src" -o "$work/program"
 case "$mode" in
   check|reset) "$work/program" "--$mode" ;;
   test) "$work/program" ;;
-  build|guard)
+  build)
     name='Keyboard Recovery'
-    if [[ "$mode" == guard ]]; then name='Keyboard Guard'; fi
     app="build/$name.app"
     executable="${name// /}"
     /bin/mkdir -p "$app/Contents/MacOS"

@@ -2,7 +2,7 @@
 #import "../src/Policy.h"
 #import <assert.h>
 #import "guard.h"
-#import "feishu.h"
+#import "engine.h"
 
 static int cases;
 static Snapshot pair(void) { return @{@42:@{@17:[NSSet setWithArray:@[@1,@2]]}}; }
@@ -46,6 +46,6 @@ int main(void) {
         t.enabled = true; t.processBeingTapped = 0; assert(!keyboardTap(t));
         printf("PASS: %d recovery cases and 5 event tap checks\n", cases);
         guardTests();
-        feishuTests();
+        engineTests();
     }
 }

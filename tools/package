@@ -1,0 +1,34 @@
+#!/bin/zsh
+set -euo pipefail
+cd "${0:A:h:h}"
+umask 022
+mkdir -p build/release
+work=$(mktemp -d "$PWD/build/stage.XXXXXXXX")
+trap 'rm -rf -- "$work"' EXIT
+version=$(/usr/libexec/PlistBuddy -c 'Print :CFBundleShortVersionString' src/Guard.plist)
+app="$work/KeyOnce.app"
+mkdir -p "$app/Contents/MacOS" "$app/Contents/Resources" "$work/Guard.iconset"
+xcrun clang -fobjc-arc -Wall -Wextra -Werror -framework Cocoa tools/Icon.m -o "$work/draw"
+"$work/draw" "$work/Guard.iconset"
+iconutil -c icns "$work/Guard.iconset" -o "$app/Contents/Resources/KeyOnce.icns"
+cp src/Guard.plist "$app/Contents/Info.plist"
+for lang in en zh-Hans zh-Hant; do
+    mkdir -p "$app/Contents/Resources/$lang.lproj"
+    cp "src/$lang.lproj/InfoPlist.strings" "$app/Contents/Resources/$lang.lproj/"
+done
+cp LICENSE "$app/Contents/Resources/LICENSE"
+xcrun clang -fobjc-arc -Wall -Wextra -Werror -Os -arch arm64 -arch x86_64 \
+    -mmacosx-version-min=13 -Wl,-dead_strip -framework Cocoa -framework ServiceManagement \
+    src/Guard.m -o "$app/Contents/MacOS/KeyOnce"
+strip -x "$app/Contents/MacOS/KeyOnce"
+plutil -lint "$app/Contents/Info.plist"
+codesign --force --sign - --options runtime "$app"
+codesign --verify --strict --all-architectures "$app"
+archive="KeyOnce-$version-universal.zip"
+ditto -c -k --keepParent --norsrc "$app" "$work/$archive"
+(cd "$work" && shasum -a 256 "$archive" > "$archive.sha256")
+if [[ -e 'build/release/KeyOnce.app' ]]; then
+    mv 'build/release/KeyOnce.app' "$work/old.app"
+fi
+mv "$app" "$work/$archive" "$work/$archive.sha256" build/release/
+echo "build/release/$archive"

@@ -1,37 +1,43 @@
 #pragma once
 #import "Policy.h"
 
-// A single, transient comparison record. No character translation or event history.
-typedef struct {
-    uint64_t timestamp, flags;
-    int64_t code, keyboard, source, state, target, tag;
-    bool down, autorepeat;
-} Stamp;
-
-typedef struct {
-    Stamp last;
-    uint64_t arrived;
-} Comparator;
-
-static inline BOOL exactCopy(Comparator *state, Stamp e, pid_t target, uint64_t now) {
-    Stamp prior = state->last;
-    uint64_t previous = state->arrived;
-    *state = (Comparator){0};
-    if (target <= 1 || e.target != target || !e.down || !e.timestamp || e.autorepeat ||
-        e.source != 0 || e.state != kCGEventSourceStateHIDSystemState || e.tag ||
-        e.code < 0 || e.code > 127 || !now) return NO;
-    if (previous && now >= previous && now - previous <= 20000000ULL &&
-        e.timestamp == prior.timestamp && e.code == prior.code &&
-        e.flags == prior.flags && e.keyboard == prior.keyboard && prior.target == e.target)
-        return YES;
-    *state = (Comparator){e, now};
-    return NO;
+// PID -> [helper PID, tap IDs]. Never combine IDs across processes or helpers.
+typedef NSDictionary<NSNumber *, NSArray *> *Routes;
+static inline Routes candidates(Snapshot state, BOOL singles, pid_t selfPID) {
+    if (!state) return nil;
+    NSMutableDictionary *result = [NSMutableDictionary dictionary];
+    NSMutableSet *seen = [NSMutableSet set];
+    for (NSNumber *helper in state) {
+        for (NSNumber *pid in state[helper]) {
+            if ([seen containsObject:pid]) {
+                [result removeObjectForKey:pid];
+                continue;
+            }
+            [seen addObject:pid];
+            NSSet *ids = state[helper][pid];
+            if (helper.intValue <= 1 || pid.intValue <= 1 || pid.intValue == selfPID ||
+                helper.intValue == selfPID || state[pid] || ids.count < (singles ? 1U : 2U))
+                continue;
+            result[pid] = @[helper, [ids copy]];
+        }
+    }
+    return result;
 }
 
-// Only enable for the chosen process. Do not combine taps from separate helpers.
-static inline NSNumber *guardOwner(Snapshot state, pid_t target) {
-    if (target <= 1 || state.count != 1) return nil;
-    NSNumber *owner = state.allKeys.firstObject;
-    if (owner.intValue <= 1 || owner.intValue == target) return nil;
-    return state[owner][@(target)].count >= 2 ? owner : nil;
+typedef NS_ENUM(int, RouteStep) { Drop, Observe, Connect, Keep, Block };
+static inline RouteStep decide(BOOL current, BOOL alive, BOOL failed, BOOL attached,
+                               BOOL healthy, unsigned samples) {
+    if (!current || !alive) return Drop;
+    if (failed || (attached && !healthy)) return Block;
+    if (attached) return Keep;
+    return samples >= 3 ? Connect : Observe;
+}
+
+// The callback never examines event fields or replaces, drops or posts events.
+static inline CGEventRef passThrough(CGEventTapProxy proxy, CGEventType type,
+                                     CGEventRef event, void *context) {
+    (void)proxy;
+    if (type == kCGEventTapDisabledByTimeout || type == kCGEventTapDisabledByUserInput)
+        *(BOOL *)context = YES;
+    return event;
 }
