@@ -2,25 +2,29 @@
 set -eu
 cd "${0:A:h}"
 mode=${1:-check}
-if (( $# > 1 )); then echo 'Usage: ./keyboard [check|reset|build|test]' >&2; exit 64; fi
+if (( $# > 1 )); then echo 'Usage: ./keyboard [check|reset|build|guard|test]' >&2; exit 64; fi
 case "$mode" in
-  check|reset|build|test) ;;
-  *) echo 'Usage: ./keyboard [check|reset|build|test]' >&2; exit 64 ;;
+  check|reset|build|guard|test) ;;
+  *) echo 'Usage: ./keyboard [check|reset|build|guard|test]' >&2; exit 64 ;;
 esac
 if (( EUID == 0 )); then echo 'Please run without sudo.' >&2; exit 2; fi
 work=$(/usr/bin/mktemp -d "${TMPDIR:-/tmp}/keyboard-recovery.XXXXXXXX")
 trap '/bin/rm -f "$work/program"; /bin/rmdir "$work"' EXIT
 src=src/main.m
+if [[ "$mode" == guard ]]; then src=src/Guard.m; fi
 if [[ "$mode" == test ]]; then src=tests/policy.m; fi
 /usr/bin/xcrun clang -Wall -Wextra -Werror -fobjc-arc -framework Cocoa "$src" -o "$work/program"
 case "$mode" in
   check|reset) "$work/program" "--$mode" ;;
   test) "$work/program" ;;
-  build)
-    app='build/Keyboard Recovery.app'
+  build|guard)
+    name='Keyboard Recovery'
+    if [[ "$mode" == guard ]]; then name='Keyboard Guard'; fi
+    app="build/$name.app"
+    executable="${name// /}"
     /bin/mkdir -p "$app/Contents/MacOS"
-    /bin/cp src/Info.plist "$app/Contents/Info.plist"
-    /bin/cp "$work/program" "$app/Contents/MacOS/KeyboardRecovery"
+    /usr/bin/sed -e "s/KeyboardRecovery/$executable/g" -e "s/Keyboard Recovery/$name/g" src/Info.plist > "$app/Contents/Info.plist"
+    /bin/cp "$work/program" "$app/Contents/MacOS/$executable"
     /usr/bin/codesign --force -s - "$app"
     /usr/bin/codesign --verify --strict "$app"
     echo "$app"

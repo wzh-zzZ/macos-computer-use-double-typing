@@ -1,6 +1,7 @@
 // Policy-only tests. This translation unit does not include the real signal sender.
 #import "../src/Policy.h"
 #import <assert.h>
+#import "guard.h"
 
 static int cases;
 static Snapshot pair(void) { return @{@42:@{@17:[NSSet setWithArray:@[@1,@2]]}}; }
@@ -43,5 +44,6 @@ int main(void) {
         t.eventsOfInterest = 0x1c00; t.enabled = false; assert(!keyboardTap(t));
         t.enabled = true; t.processBeingTapped = 0; assert(!keyboardTap(t));
         printf("PASS: %d recovery cases and 5 event tap checks\n", cases);
+        guardTests();
     }
 }
