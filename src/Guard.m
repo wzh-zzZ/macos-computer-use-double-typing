@@ -214,11 +214,21 @@ static int runGuard(NSRunningApplication *app) {
     return failure ? 2 : 0;
 }
 
+#import "Feishu.h"
+
 int main(int argc, const char **argv) {
     @autoreleasepool {
         if (geteuid() == 0) return 2;
         zh = [NSLocale.preferredLanguages.firstObject hasPrefix:@"zh"];
         [NSApplication sharedApplication];
+        if (argc == 1) {
+            [NSApp setActivationPolicy:NSApplicationActivationPolicyAccessory];
+            __attribute__((objc_precise_lifetime)) FeishuSession *session = [FeishuSession new];
+            NSApp.delegate = session;
+            [NSApp run];
+            return 0;
+        }
+        if (argc != 2 || (strcmp(argv[1],"--self-test") && strcmp(argv[1],"--choose"))) return 64;
         [NSApp setActivationPolicy:NSApplicationActivationPolicyRegular];
         [NSApp activateIgnoringOtherApps:YES];
         if (argc == 2 && !strcmp(argv[1],"--self-test")) return selfTest();

@@ -2,11 +2,11 @@
 
 [简体中文](README.md) · [MIT](LICENSE)
 
-When Codex or ChatGPT Work controls a Mac app, a single physical tap on `7` may produce `77`. Backspace may also delete twice. This independent tool checks for multiple per-app keyboard event taps owned by the Computer Use helper. It offers a one-time reset for a matching case. Recurrence is possible.
+When Codex or ChatGPT Work controls a Mac app, a single physical tap on `7` may produce `77`. Backspace may also delete twice. This independent tool checks for multiple per-app keyboard event taps owned by the Computer Use helper. Keyboard Guard can be used during an active Feishu session. A separate tool offers a manual helper reset. Recurrence is possible.
 
 ## Scope and preliminary checks
 
-Tap `7` once in an empty search field in the affected app. Release the key and press Backspace once. End desktop control and repeat in the same field. If typing is normal, stop here. Avoid testing in a terminal, a password field or a message composer.
+Tap `7` once in an empty search field in the affected app. Release the key and press Backspace once. If you need to keep controlling Feishu, try Keyboard Guard below. Otherwise end desktop control and repeat in the same field. If typing is normal, stop here. Avoid testing in a terminal, a password field or a message composer.
 
 ## Requirements and diagnostics
 
@@ -27,20 +27,20 @@ Feishu  × 2
 
 `helpers` counts helpers with matching taps. `repeated=yes` means at least two distinct taps from one helper target the same app. It cannot measure how many characters a physical key produced. A single registration can occur during normal control. Zero matches do not rule out other causes.
 
-## Experimental per-application filter
+## Keyboard Guard for Feishu
 
-Keyboard Guard is an optional, separate application for use during an active control session. It does not request helper termination or session cleanup.
+Open Feishu first. Build and launch the menu bar utility from the project directory.
 
 ```sh
 ./keyboard guard
 open "build/Keyboard Guard.app"
 ```
 
-Select **Self-Test** to evaluate the filter in its own input field. This requires no additional permission. Filtering another application is subject to macOS access controls. On macOS 27.3, review **Privacy & Security → System & App Protection Override**. Allow only the selected application if available. Do not grant full device control for this experiment. See [Apple’s guidance](https://support.apple.com/en-us/149699) and the [implementation](src/Guard.m).
+Open the keyboard icon in the menu bar. After three stable checks of the matching registrations, the status changes to **Attached to Feishu**. If required, allow Keyboard Guard to access Feishu only. On the tested macOS 27.3 system this setting was under **Privacy & Security → System & App Protection Override**. If per-app access is unavailable, stop here. Do not grant full device access. See [Apple’s guidance](https://support.apple.com/en-us/149699).
 
-Select a target application and choose **Start**. The filter attaches only after three consecutive observations of multiple registrations from one matching helper for that process. It compares adjacent physical key-down events in memory and suppresses only copies with identical system timestamps, key codes, flags and keyboard types received within 20 ms. It does not convert key codes to text or persist input. Avoid sensitive fields. Choose **Stop and Quit** to exit. Each run is limited to 30 minutes.
+In the same empty Feishu search field, tap `7`, `8`, `9`, Left Arrow and Backspace once each. The observed results on one Mac were `79` while attached, `7799` while paused, and `79` after resuming. Both Feishu and the original helper kept running. The menu offers Pause, Resume, Restart 30-Minute Timer and Quit. **The symptom may return when paused or after the utility exits.** The utility exits after 30 minutes or when the original Feishu process exits.
 
-**The original Feishu incident has not been resolved experimentally with this filter.** Events duplicated inside an application or delivered with different timestamps are outside its scope. The self-test compares in-memory copies separately from events received by the window. See [technical notes in Chinese](docs/guard.md).
+The [default callback](src/Feishu.h) returns each event unchanged without reading key codes. No helper reset is involved. The mechanism behind the observed improvement is unknown. This test does not establish compatibility with other applications or versions. An older experimental comparator remains available via `--choose`. It did not resolve the Feishu case. See the [technical notes in Chinese](docs/guard.md).
 
 ## Manual helper reset
 
@@ -55,7 +55,7 @@ Only an interactive terminal accepts the exact confirmation `RESET`. Return canc
 
 Retest the original field with one tap on `7` and one Backspace. Start another desktop task when needed. Desktop control reconnected in the reported case. If Computer History remains paused, reopen ChatGPT after finishing other tasks.
 
-## Local application build
+## Manual reset application
 
 The following commands build and open an ad hoc signed application with an English or Chinese confirmation dialog.
 
@@ -64,7 +64,7 @@ The following commands build and open an ad hoc signed application with an Engli
 open "build/Keyboard Recovery.app"
 ```
 
-No background agent is installed. Delete the project directory to remove the build. Run `./keyboard test` for 14 recovery cases, 5 tap checks and 27 filter cases using simulated process operations.
+No background agent is installed. Delete the project directory to remove the build. Run `./keyboard test` for 14 recovery cases, 5 tap checks, 27 filter cases and 12 Feishu session transitions using simulated process operations.
 
 ## Validation and limitations
 
@@ -75,7 +75,3 @@ The observations are consistent with a control session or helper state issue. A 
 The read-only diagnostic command queries registration metadata and process information. It does not install a keyboard listener, read keystrokes, change keyboard settings or send data over the network. Application names appear in local output. Review screenshots before sharing them.
 
 Independent project. No affiliation with OpenAI or Apple.
-
-### Experimental validation status
-
-In the local self-test, two physical key-down events produced two in-memory comparison matches and zero observed duplicates. The original Feishu issue was absent during this test. A separate unprivileged probe could not attach a keyboard filter to a windowless child process. Per-application access and end-to-end recovery during a live incident remain unverified.
